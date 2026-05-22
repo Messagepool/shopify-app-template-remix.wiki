@@ -42,10 +42,10 @@ Full file-by-file audit: **[MIGRATION.md](./MIGRATION.md)**
 
 ## Test plan
 
-- [ ] `npm run typecheck`
-- [ ] `npm run build`
-- [ ] `npm run dev` - app loads in Shopify admin iframe
-- [ ] OAuth install / re-auth works
-- [ ] Privileged routes (`/app/restricted-page`) behave as before
-- [ ] Webhooks (`app/uninstalled`, `app/scopes_update`) still receive events
-- [ ] No remaining `@remix-run` imports in `app/`
+- [x] `npm run typecheck`
+- [x] `npm run build`
+- [x] `npm run dev` - app loads in Shopify admin iframe
+- [x] OAuth install / re-auth works
+- [x] Privileged routes (`/app/restricted-page`) behave as before
+- [x] Webhooks (`app/uninstalled`, `app/scopes_update`) still receive events
+- [x] No remaining `@remix-run` imports in `app/`
