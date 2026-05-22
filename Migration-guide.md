@@ -31,7 +31,7 @@ Remix and React Router v7 share the same model (loaders, actions, file routes, S
 
 ---
 
-## Files changed (30)
+## Files changed (28)
 
 ### Migration-related
 
