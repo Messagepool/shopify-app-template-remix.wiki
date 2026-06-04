@@ -8,23 +8,24 @@
 
 ## Summary
 
-Remix and React Router v7 use the same ideas (loaders, actions, SSR). Most of this PR is package and import updates. HN privileges, Redis sessions, and route logic stay the same.
+Remix and React Router v7 use the same ideas (loaders, actions, SSR). Most of this PR is package and import updates. HN privileges and Redis session storage config stay the same.
 
 **What changed**
 
 - `@remix-run/*` replaced with `react-router` and `@react-router/*` (pinned to 7.15.1)
 - `@shopify/shopify-app-remix` replaced with `@shopify/shopify-app-react-router`
 - Build/dev scripts, Vite plugin, ESLint config
-- `boundary.headers` on routes that call `authenticate.admin()`
-- Webhook handlers updated to use Redis `sessionStorage`
+- `boundary.headers` on routes that call `authenticate.admin()` (see below)
+- Webhook handlers: completed Redis session cleanup that was previously a TODO/no-op (see Webhooks section)
+- Removed sample `app.restricted-page` route and nav link (not needed for this boilerplate)
 
 **What did not change**
 
-- Loader and action logic
-- Redis session storage and `useOnlineTokens: true`
-- HN GraphQL and privilege layer
+- HN privilege route logic and GraphQL layer
+- Redis session storage setup and `useOnlineTokens: true`
 - Polaris React (Web Components left for a later PR)
 - `auth.js` local OAuth proxy
+- `future.expiringOfflineAccessTokens` (still `future: {}`)
 
 ---
 
@@ -88,18 +89,18 @@ Remix is in maintenance mode. Shopify’s current path is `@shopify/shopify-app-
 
 | Route | In this PR? |
 |-------|-------------|
-| `app.tsx`, `auth.$.tsx`, `app._index.tsx`, `app.restricted-page.tsx` | Yes. `auth.$.tsx` matters most because it has no parent layout. |
+| `app.tsx`, `auth.$.tsx`, `app._index.tsx` | Yes. `auth.$.tsx` matters most because it has no parent layout. |
 | `/api/user*` | No. Auth goes through a service with try/catch JSON. Follow-up. |
 | Webhooks | No. They use `authenticate.webhook()`. |
 
 **`app/shopify.server.ts`:** SDK import swap. Removed Remix-only `future` flags. Kept Redis, `useOnlineTokens`, `ApiVersion.January25`, and `future: {}`.
 
-**Webhooks:** The official template uses Prisma (`db.server`). We use Redis via `sessionStorage` from `shopify.server.ts`.
+**Webhooks:** The official template uses Prisma (`db.server`). We use Redis via `sessionStorage` from `shopify.server.ts`. Before this PR, both handlers were no-ops (commented Prisma TODOs). They now match Shopify template behavior using Redis:
 
-| Webhook | What it does |
-|---------|--------------|
-| `app/uninstalled` | `findSessionsByShop`, then `deleteSessions` |
-| `app/scopes_update` | update `session.scope`, then `storeSession` |
+| Webhook | Before | After |
+|---------|--------|-------|
+| `app/uninstalled` | no-op | `findSessionsByShop`, then `deleteSessions` |
+| `app/scopes_update` | no-op | update `session.scope`, then `storeSession` |
 
 ---
 
@@ -109,8 +110,9 @@ These are not part of the framework migration:
 
 | File | Note |
 |------|------|
-| `Dockerfile` | local dev image update |
 | `shopify.app.toml` | removed; we use per-env `shopify.app.*.toml` files |
+
+Local dev uses `docker/local/app/Dockerfile` via `docker-compose.yml`, not the repo root `Dockerfile`.
 
 ---
 
