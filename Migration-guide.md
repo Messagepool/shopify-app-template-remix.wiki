@@ -1,269 +1,148 @@
-# Remix -> React Router v7 Migration
+# Remix to React Router v7
 
-Technical summary for reviewing **PR: `feature/migration-rr-to-remix` -> `main`**.
+**PR:** `feature/migration-rr-to-remix` into `feature/upgrade-to-react-router`
 
-**Reference:** [Shopify/shopify-app-template-react-router](https://github.com/Shopify/shopify-app-template-react-router) · [Upgrading from Remix wiki](https://github.com/Shopify/shopify-app-template-react-router/wiki/Upgrading-from-Remix) · [Shopify PR #1](https://github.com/Shopify/shopify-app-template-react-router/pull/1)
-
----
-
-## TL;DR 
-
-Remix and React Router v7 share the same model (loaders, actions, file routes, SSR). **This migration is mostly package and import renames** - custom business logic (HN privileges, Redis sessions, GraphQL) is unchanged.
-
-| Area | Change level |
-|------|----------------|
-| Route loaders/actions | **No logic changes** |
-| Privilege layer | **Unchanged** |
-| Redis session storage | **Unchanged** |
-| Framework imports | **Renamed** (`@remix-run/*` -> `react-router` / `@react-router/*`) |
-| Shopify SDK | **Swapped** (`@shopify/shopify-app-remix` -> `@shopify/shopify-app-react-router`) |
-| UI | **Polaris React kept** - Web Components deferred to a follow-up PR |
-
-**Out of scope for this PR:** PM2 deployment files (`server.js`, `ecosystem.config.cjs`) were removed per review focus. The `pm2` package and npm scripts remain in `package.json` for a future deployment PR.
+**References:** [Shopify RR template](https://github.com/Shopify/shopify-app-template-react-router), [upgrade wiki](https://github.com/Shopify/shopify-app-template-react-router/wiki/Upgrading-from-Remix), [Shopify PR #1](https://github.com/Shopify/shopify-app-template-react-router/pull/1)
 
 ---
 
-## Why migrate
+## Summary
 
-1. Remix merged into React Router v7 - Remix is maintenance-only.
-2. Shopify's supported path is `@shopify/shopify-app-react-router` and the [official RR template](https://github.com/Shopify/shopify-app-template-react-router).
-3. Aligns session storage and CLI tooling with current Shopify packages.
+Remix and React Router v7 use the same ideas (loaders, actions, SSR). Most of this PR is package and import updates. HN privileges, Redis sessions, and route logic stay the same.
+
+**What changed**
+
+- `@remix-run/*` replaced with `react-router` and `@react-router/*` (pinned to 7.15.1)
+- `@shopify/shopify-app-remix` replaced with `@shopify/shopify-app-react-router`
+- Build/dev scripts, Vite plugin, ESLint config
+- `boundary.headers` on routes that call `authenticate.admin()`
+- Webhook handlers updated to use Redis `sessionStorage`
+
+**What did not change**
+
+- Loader and action logic
+- Redis session storage and `useOnlineTokens: true`
+- HN GraphQL and privilege layer
+- Polaris React (Web Components left for a later PR)
+- `auth.js` local OAuth proxy
 
 ---
 
-## Files changed (28)
+## Why we are migrating
 
-### Migration-related
+Remix is in maintenance mode. Shopify’s current path is `@shopify/shopify-app-react-router` and their [official RR template](https://github.com/Shopify/shopify-app-template-react-router).
+
+---
+
+## Packages and scripts
+
+**Removed:** all `@remix-run/*` packages, `@shopify/shopify-app-remix`, `@remix-run/eslint-config`, and the `resolutions` / `overrides` block.
+
+**Added:** `react-router`, `@react-router/*` at 7.15.1, `@shopify/shopify-app-react-router@^1.2.0`, and individual ESLint plugins. There is no `@react-router/eslint-config`; we follow the same approach as [Shopify PR #1](https://github.com/Shopify/shopify-app-template-react-router/pull/1).
+
+**Upgraded (selected):** Redis session storage to ^6, Polaris to ^13.9, api-codegen to ^2, React 18.3, Vite 6.4. Node engines are now `>=20.19 <22 || >=22.12`.
+
+**Scripts**
+
+| Before | After |
+|--------|-------|
+| `remix vite:build` | `react-router build` |
+| `remix-serve ./build/server/index.js` | `react-router-serve ./build/server/index.js` |
+| (none) | `react-router typegen && tsc --noEmit` |
+
+`@react-router/dev` stays in `dependencies` (not `devDependencies`) so Docker builds with `npm ci --omit=dev` still work. Same as our old Remix setup and the Shopify template.
+
+**PM2:** the `pm2` package and scripts remain. `server.js` and `ecosystem.config.cjs` were removed from this PR and will come back in a deployment follow-up.
+
+---
+
+## Config and entry
 
 | File | Change |
 |------|--------|
-| `package.json` | Remix -> RR7 deps; Shopify SDK swap; script renames; dependency upgrades |
-| `vite.config.ts` | `remix()` plugin -> `reactRouter()`; removed `installGlobals` and Remix future flags |
-| `tsconfig.json` | RR7 types, `.react-router/types`, `rootDirs` |
-| `react-router.config.ts` | **New** - `ssr: true` |
-| `shopify.web.toml` | Dev command: `react-router dev` |
-| `.eslintrc.cjs` | Replaced `@remix-run/eslint-config` with manual React/TS/import plugins |
-| `.eslintignore` | `shopify-app-remix` -> `shopify-app-react-router` |
-| `.gitignore` | Added `.react-router/` |
-| `env.d.ts` | Removed `@remix-run/node` reference |
-| `app/entry.server.tsx` | `RemixServer` -> `ServerRouter`; imports from `react-router` / `@react-router/node` |
-| `app/root.tsx` | Imports from `react-router` |
-| `app/routes.ts` | `@react-router/fs-routes` |
-| `app/shopify.server.ts` | `@shopify/shopify-app-react-router`; removed Remix-only `future` flags |
-| `app/routes/**/*.tsx` (13 files) | Import path updates only - see [Route migration pattern](#route-migration-pattern) |
-| `app/routes/auth.login/error.server.tsx` | Shopify package import path |
-
-### Also in this branch (not part of the framework migration)
-
-| File | Note |
-|------|------|
-| `Dockerfile` | Company local-dev image change - separate from RR migration |
-| `shopify.app.toml` | Deleted (already gitignored; per-env `shopify.app.*.toml` files are used) |
-
----
-
-## Package changes
-
-### Removed (Remix)
-
-| Package | Replaced by |
-|---------|-------------|
-| `@remix-run/dev` | `@react-router/dev@7.15.1` |
-| `@remix-run/node` | `@react-router/node@7.15.1` |
-| `@remix-run/react` | `react-router@7.15.1` |
-| `@remix-run/serve` | `@react-router/serve@7.15.1` |
-| `@remix-run/fs-routes` | `@react-router/fs-routes@7.15.1` |
-| `@remix-run/eslint-config` | Manual ESLint config + plugins |
-| `@remix-run/route-config` | (removed - unused) |
-| `@shopify/shopify-app-remix` | `@shopify/shopify-app-react-router@^1.2.0` |
-| `resolutions` / `overrides` block | Removed - no longer needed with `@shopify/api-codegen-preset@2.x` |
-
-> **Note:** “Breaks if kept” in older notes meant keeping the **old Remix package**, not keeping app files like routes.
-
-### Added (React Router)
-
-All `@react-router/*` and `react-router` are **exact-pinned to `7.15.1`** (peer dependency requirement).
-
-| Package | Purpose |
-|---------|---------|
-| `react-router` | Core runtime (loaders, components, SSR types) |
-| `@react-router/dev` | Vite plugin + `react-router build/dev/typegen` CLI |
-| `@react-router/node` | Server streams (`createReadableStreamFromReadable`) |
-| `@react-router/fs-routes` | File-based routing in `app/routes.ts` |
-| `@react-router/serve` | `npm start` via `react-router-serve` |
-| `@react-router/express` | Express adapter (kept for future custom server / PM2 work) |
-| `@shopify/shopify-app-react-router` | OAuth, sessions, App Bridge, `boundary` helpers |
-
-`@react-router/dev` is in **`dependencies`** (not `devDependencies`) - same as the pre-migration Remix setup and [Shopify's RR template](https://github.com/Shopify/shopify-app-template-react-router). This ensures `npm run build` works in Docker images that use `npm ci --omit=dev`.
-
-### Upgraded (selected)
-
-| Package | Before -> After |
-|---------|----------------|
-| `@shopify/shopify-app-session-storage-redis` | ^4.2.11 -> ^6.0.0 |
-| `@shopify/polaris` | ^12.0.0 -> ^13.9.5 |
-| `@shopify/api-codegen-preset` | ^1.1.1 -> ^2.0.0 |
-| `react` / `react-dom` | ^18.2.0 -> ^18.3.1 |
-| `vite` | ^6.2.2 -> ^6.4.2 |
-| Node engines | `^18.20 \|\| ^20.10 \|\| >=21` -> `>=20.19 <22 \|\| >=22.12` |
-
-### PM2 (package only - files out of scope)
-
-| Item | Status in this PR |
-|------|-------------------|
-| `pm2` dependency | Kept / added in `package.json` |
-| `pm2:*` npm scripts | Present (reference `ecosystem.config.cjs`) |
-| `server.js`, `ecosystem.config.cjs` | **Removed** - follow-up deployment PR |
-| `@react-router/express`, `express`, `compression` | Kept in `package.json` for future PM2 server setup |
-
----
-
-## Script changes
-
-| Script | Before | After |
-|--------|--------|-------|
-| `build` | `remix vite:build` | `react-router build` |
-| `start` | `remix-serve ./build/server/index.js` | `react-router-serve ./build/server/index.js` |
-| `typecheck` | (none) | `react-router typegen && tsc --noEmit` |
-| `lint` | (no ignore-path) | `--ignore-path .gitignore` added |
-
-Dev flow unchanged: `npm run dev` -> `run-p auth develop` -> Shopify CLI reads `shopify.web.toml`.
-
----
-
-## Config changes
-
-### `vite.config.ts`
-
-- Plugin: `vitePlugin as remix` -> `reactRouter()` from `@react-router/dev/vite`
-- Removed: `installGlobals()`, Remix `future` flags block
-- Preserved: Shopify `HOST` / `SHOPIFY_APP_URL` workaround, HMR config, `allowedHosts`
-
-### `tsconfig.json`
-
-- `include`: added `.react-router/types/**/*`
-- `types`: `node` -> `@react-router/node`, `vite/client`, `@shopify/polaris-types`
-- `rootDirs`: `[".", "./.react-router/types"]`
-
-### `shopify.web.toml`
-
-```toml
-name = "react-router"
-dev = "npm exec react-router dev -- --host"
-```
+| `vite.config.ts` | `remix()` to `reactRouter()`; dropped `installGlobals` and Remix future flags |
+| `tsconfig.json` | added `.react-router/types`, `@react-router/node` types, `rootDirs` |
+| `react-router.config.ts` | new file, `ssr: true` |
+| `shopify.web.toml` | dev command uses `react-router dev` |
+| `.eslintrc.cjs` | manual React/TS/import plugins instead of `@remix-run/eslint-config` |
+| `app/entry.server.tsx` | `RemixServer` to `ServerRouter`; streaming logic unchanged |
 
 ---
 
 ## Application code
 
-### `app/entry.server.tsx`
+### Route imports (13 files)
 
 | Before | After |
 |--------|-------|
-| `RemixServer` from `@remix-run/react` | `ServerRouter` from `react-router` |
-| `EntryContext`, streams from `@remix-run/node` | From `react-router` / `@react-router/node` |
-| Param `remixContext` | `reactRouterContext` |
-
-Bot streaming, Shopify `addDocumentResponseHeaders`, and timeout logic unchanged.
-
-### `app/shopify.server.ts`
-
-| Change | Detail |
-|--------|--------|
-| Adapter + imports | `@shopify/shopify-app-react-router` |
-| `future.unstable_newEmbeddedAuthStrategy` | Removed - default in RR package |
-| `future.removeRest` | Removed - REST not in RR package |
-| Redis, `useOnlineTokens`, `ApiVersion.January25` | **Unchanged** |
-
-### `app/routes/app.tsx` (only non-import route change)
-
-```tsx
-// Before
-<AppProvider isEmbeddedApp apiKey={apiKey}>
-
-// After
-<AppProvider embedded apiKey={apiKey}>
-```
-
-`boundary.headers`, `ErrorBoundary`, `NavMenu`, and `AppPrivilegeProvider` unchanged.
-
-### Route migration pattern
-
-Every route file uses the same substitutions:
-
-| Before (Remix) | After (RR7) |
-|----------------|-------------|
-| Types from `@remix-run/node` | From `react-router` |
-| Components/hooks from `@remix-run/react` | From `react-router` |
+| `@remix-run/node` | `react-router` |
+| `@remix-run/react` | `react-router` |
 | `@shopify/shopify-app-remix/server` | `@shopify/shopify-app-react-router/server` |
 | `@shopify/shopify-app-remix/react` | `@shopify/shopify-app-react-router/react` |
 
-**Loader and action logic was not modified.**
+### Other code changes
 
-| File | URL |
-|------|-----|
-| `app/routes/_index/route.tsx` | `/` |
-| `app/routes/app.tsx` | `/app` (layout) |
-| `app/routes/app._index.tsx` | `/app` |
-| `app/routes/app.restricted-page.tsx` | `/app/restricted-page` |
-| `app/routes/auth.$.tsx` | `/auth/*` |
-| `app/routes/auth.login/route.tsx` | `/auth/login` |
-| `app/routes/api.user.tsx` | `/api/user` |
-| `app/routes/api.user.privileges.tsx` | `/api/user/privileges` |
-| `app/routes/api.user.$userId.privileges.hash.tsx` | `/api/user/:userId/privileges/hash` |
-| `app/routes/webhooks.app.uninstalled.tsx` | `/webhooks/app/uninstalled` |
-| `app/routes/webhooks.app.scopes_update.tsx` | `/webhooks/app/scopes_update` |
+**`app/routes/app.tsx`:** `AppProvider isEmbeddedApp` changed to `AppProvider embedded`. `ErrorBoundary` and `boundary.headers` were already there.
 
----
+**`boundary.headers`:** Required on route files whose loader or action calls `authenticate.admin()`. See [Shopify PR #1](https://github.com/Shopify/shopify-app-template-react-router/pull/1). The old Remix template only had this on `app.tsx`.
 
-## Unchanged
+| Route | In this PR? |
+|-------|-------------|
+| `app.tsx`, `auth.$.tsx`, `app._index.tsx`, `app.restricted-page.tsx` | Yes. `auth.$.tsx` matters most because it has no parent layout. |
+| `/api/user*` | No. Auth goes through a service with try/catch JSON. Follow-up. |
+| Webhooks | No. They use `authenticate.webhook()`. |
 
-- HN privilege system (GraphQL, polling, encryption, `withPrivilege`)
-- Redis session storage configuration
-- `auth.js` local OAuth proxy
-- Polaris React UI (login still uses `PolarisAppProvider`)
-- Multi-site env prefix pattern (`shopify.app.*.toml`)
+**`app/shopify.server.ts`:** SDK import swap. Removed Remix-only `future` flags. Kept Redis, `useOnlineTokens`, `ApiVersion.January25`, and `future: {}`.
+
+**Webhooks:** The official template uses Prisma (`db.server`). We use Redis via `sessionStorage` from `shopify.server.ts`.
+
+| Webhook | What it does |
+|---------|--------------|
+| `app/uninstalled` | `findSessionsByShop`, then `deleteSessions` |
+| `app/scopes_update` | update `session.scope`, then `storeSession` |
 
 ---
 
-## Deferred (follow-up PRs)
+## Other changes in this branch
 
-| Item | Reason |
-|------|--------|
-| **Polaris Web Components** | Shopify PR #1 landed UI migration as a separate final commit |
-| **PM2 production server** | `server.js` + `ecosystem.config.cjs` removed from this PR; packages kept for next step |
-| **`future.expiringOfflineAccessTokens: true`** | Optional Shopify flag |
-| **`lang="en"` on `<html>`** | Minor a11y tweak from official template |
+These are not part of the framework migration:
+
+| File | Note |
+|------|------|
+| `Dockerfile` | local dev image update |
+| `shopify.app.toml` | removed; we use per-env `shopify.app.*.toml` files |
+
+---
+
+## Follow-up PRs (out of scope here)
+
+| Item | Notes |
+|------|-------|
+| Polaris Web Components | Shopify did UI in a separate commit in PR #1 |
+| PM2 `server.js` / `ecosystem.config.cjs` | deployment PR |
+| API route auth UX | re-throw plus `boundary` alone does not fix `fetch` callers; needs client-side reload |
+| `expiringOfflineAccessTokens: true` | not needed for RR7. Required for new public apps from [Apr 1, 2026](https://shopify.dev/changelog/expiring-offline-access-tokens-required-for-public-apps-april-1-2026). Redis ^6 supports refresh tokens. |
+| Prettier / `eslint-config-prettier` | in package.json but not wired in `.eslintrc.cjs` |
+| Existing lint violations | config is done; fixes can be separate |
+| `lang="en"` on `<html>` | small a11y tweak from the official template |
+
+---
+
+## How this compares to Shopify PR #1
+
+We followed the same core steps: RR7 package swap, Shopify SDK, ESLint plugins, `shopify.web.toml`, `AppProvider embedded`, and `boundary.headers` on admin routes.
+
+Intentional differences: Redis instead of Prisma (no `db.server`), Polaris React instead of Web Components, `v3_singleFetch` still off, PM2 files excluded, `useOnlineTokens: true`, and our custom HN/API routes.
 
 ---
 
 ## Verification
 
 ```bash
-# No remaining Remix imports
 find app -type f \( -name "*.ts" -o -name "*.tsx" \) -exec grep -H "@remix-run" {} +
-
 npm run typecheck
 npm run build
-npm run dev   # OAuth, embedded app, webhooks
+npm run dev
 ```
 
-All passed during migration.
-
----
-
-## Comparison to Shopify PR #1
-
-This PR follows the same core steps as [Shopify PR #1](https://github.com/Shopify/shopify-app-template-react-router/pull/1):
-
-- RR7 package swap (manual equivalent of `npx codemod remix/2/react-router/upgrade`)
-- `@shopify/shopify-app-react-router` + `AppProvider embedded`
-- ESLint config without `@remix-run/eslint-config`
-- `shopify.web.toml` dev command update
-
-**Intentional differences:**
-
-- Polaris Web Components not migrated yet
-- `v3_singleFetch` not enabled (was already off pre-migration)
-- Redis instead of Prisma
-- PM2 deployment files excluded from this PR
+No `@remix-run` imports should remain. Typecheck, build, and dev (OAuth, embedded app, webhooks) passed during migration.
